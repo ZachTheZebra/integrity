@@ -343,6 +343,20 @@ def test_event_is_accepted_without_filing_or_calling():
     assert client.store.decisions == []
 
 
+def test_person_flagged_without_target_can_be_retried():
+    client = client_with(stream={}, token="secret")
+    body = {"event_id": "e1", "user_id": "u1", "behavior": "person_flagged"}
+    missing = client.post("/events", json=body, headers=auth("secret"))
+    assert missing.status_code == 400
+    assert missing.json()["error"] == "invalid_event"
+    body["distinct_target"] = "person-1"
+    again = client.post("/events", json=body, headers=auth("secret"))
+    assert again.status_code == 200
+    assert again.json()["accepted"] is True
+    assert client.store.jobs == []
+    assert client.actions.calls == []
+
+
 def test_event_missing_behavior_is_400():
     client = client_with(stream={}, token="secret")
     response = client.post(
@@ -373,7 +387,7 @@ def test_event_missing_behavior_is_400():
             "suspend",
             "suspend_user",
             "author",
-            "kept",
+            "removed",
             "suspended",
             id="suspend",
         ),

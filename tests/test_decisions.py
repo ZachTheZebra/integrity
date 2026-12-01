@@ -182,7 +182,7 @@ def test_suspend_sends_suspend_user_for_the_author():
     assert call.caller == "integrity"
     assert call.rule_id == "rule-7"
     assert call.idempotency_key == f"{job.id}:suspend"
-    assert done.status == "kept"
+    assert done.status == "removed"
     decision = store.decisions[-1]
     assert decision.action == "suspend"
     assert decision.layer == "human"
@@ -190,7 +190,7 @@ def test_suspend_sends_suspend_user_for_the_author():
     assert decision.surface == "message"
     assert decision.result == "suspended"
     assert decision.rule_id == "rule-7"
-    assert store.marks == [(job.id, "kept")]
+    assert store.marks == [(job.id, "removed")]
 
 
 def test_remove_sends_remove_content_for_the_message():
@@ -245,7 +245,7 @@ def test_person_suspension_targets_the_person(choice: str):
     assert call.surface is None
     assert call.caller == "integrity"
     assert call.idempotency_key == f"{job.id}:{choice}"
-    assert done.status == ("kept" if choice == "suspend" else "removed")
+    assert done.status == "removed"
     decision = store.decisions[-1]
     assert decision.subject == "person-1"
     assert decision.surface == "person"

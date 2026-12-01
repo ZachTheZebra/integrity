@@ -1,0 +1,23 @@
+{"event_id": "msg-01", "timestamp": "2026-12-01T12:00:00Z", "user_id": "fixture-user", "behavior": "message_sent", "ip": "203.0.113.5", "traffic_source": "human"}
+{"event_id": "msg-02", "timestamp": "2026-12-01T12:00:01Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-03", "timestamp": "2026-12-01T12:00:02Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-04", "timestamp": "2026-12-01T12:00:03Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-05", "timestamp": "2026-12-01T12:00:04Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-06", "timestamp": "2026-12-01T12:00:05Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-07", "timestamp": "2026-12-01T12:00:06Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-08", "timestamp": "2026-12-01T12:00:07Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-09", "timestamp": "2026-12-01T12:00:08Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-10", "timestamp": "2026-12-01T12:00:09Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-11", "timestamp": "2026-12-01T12:00:10Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-12", "timestamp": "2026-12-01T12:00:11Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-13", "timestamp": "2026-12-01T12:00:12Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-14", "timestamp": "2026-12-01T12:00:13Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-15", "timestamp": "2026-12-01T12:00:14Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-16", "timestamp": "2026-12-01T12:00:15Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-17", "timestamp": "2026-12-01T12:00:16Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-18", "timestamp": "2026-12-01T12:00:17Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-19", "timestamp": "2026-12-01T12:00:18Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "msg-20", "timestamp": "2026-12-01T12:00:19Z", "user_id": "fixture-user", "behavior": "message_sent", "traffic_source": "human"}
+{"event_id": "club-01", "timestamp": "2026-12-01T12:00:20Z", "user_id": "fixture-user", "behavior": "club_created", "traffic_source": "human"}
+{"event_id": "club-02", "timestamp": "2026-12-01T12:00:21Z", "user_id": "fixture-user", "behavior": "club_created", "traffic_source": "human"}
+{"event_id": "flag-01", "timestamp": "2026-12-01T12:00:22Z", "user_id": "fixture-user", "behavior": "person_flagged", "traffic_source": "human", "distinct_target": "person-1"}

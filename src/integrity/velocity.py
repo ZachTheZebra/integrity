@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import uuid4
 
 from integrity.coop_client import submit_report
+from integrity.decisions import Decision
 from integrity.reports import ColonInEntityId, Job
 
 DAY_SECONDS = 86400
@@ -15,6 +16,14 @@ _WINDOW_LABEL = {
     "invite_created": "1d",
     "link_created": "1d",
     "person_flagged": "1d",
+}
+# Seconds, not the plugin's duration strings. 7d is never passed to int().
+_WINDOW_SECONDS = {
+    "message_sent": 600,
+    "club_created": DAY_SECONDS,
+    "invite_created": DAY_SECONDS,
+    "link_created": DAY_SECONDS,
+    "person_flagged": DAY_SECONDS,
 }
 
 
@@ -28,6 +37,7 @@ class VelocityEvent:
     api_client_id: str | None
     traffic_source: Literal["human", "api"]
     distinct_target: str | None
+    trusted: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,12 +84,17 @@ def accept_event(log: MemoryVelocity, event: VelocityEvent) -> bool:
     if event.event_id in log.events:
         return False
     _reject_colon(event.user_id)
-    if event.distinct_target is not None:
-        _reject_colon(event.distinct_target)
     _reject_colon(event.behavior)
-    if event.behavior == "person_flagged" and event.distinct_target is not None:
+    if event.behavior not in _WINDOW_SECONDS:
+        raise ValueError(event.behavior)
+    if event.behavior == "person_flagged":
+        # Reject before the event id is stored, so a retry can still count.
+        if event.distinct_target is None:
+            raise ValueError("distinct_target")
         record_distinct(log, event.user_id, event.distinct_target, event.timestamp)
-    elif event.behavior != "person_flagged":
+    else:
+        if event.distinct_target is not None:
+            _reject_colon(event.distinct_target)
         log.zadd(
             _key("user", event.user_id, event.behavior),
             event.event_id,
@@ -94,6 +109,16 @@ def capture(entity_type: str, entity_id: str, behavior: str) -> Capture:
     return Capture(entity_type=entity_type, entity_id=entity_id, behavior=behavior)
 
 
+def count_in_window(log: MemoryVelocity, event: VelocityEvent) -> int:
+    score = _unix(event.timestamp)
+    window = _WINDOW_SECONDS[event.behavior]
+    return log.zcount(
+        _key("user", event.user_id, event.behavior),
+        score - window,
+        score,
+    )
+
+
 def open_job_for_rule(
     actions,
     *,
@@ -105,12 +130,24 @@ def open_job_for_rule(
     trusted: bool = False,
 ) -> RuleFire:
     # The action service is available here and must not be called. A firing
-    # rule captures the entity and opens a Coop job. It does not remove or suspend.
+    # cap opens one Coop job for this user and behavior. It does not remove
+    # or suspend. A later event updates that job and does not post again.
     del actions
     if count < cap_for(behavior, trusted=trusted):
         return RuleFire(job=None, captures=())
     recorded = capture("user", user_id, behavior)
     window = _WINDOW_LABEL[behavior]
+    text = f"{count} in {window}"
+    note = f"{behavior} {count} in {window}"
+    existing = _find_open_rule(store, user_id, behavior)
+    if existing is not None:
+        updated = replace(existing, snapshot_text=text, note=note)
+        store.save(updated)
+        if updated.coop_report_id is None and coop is not None:
+            report_id = submit_report(updated, client=coop)
+            updated = replace(updated, coop_report_id=report_id)
+            store.save(updated)
+        return RuleFire(job=updated, captures=(recorded,))
     job = Job(
         id=str(uuid4()),
         surface="person",
@@ -118,14 +155,47 @@ def open_job_for_rule(
         author_id=user_id,
         status="open",
         reporter_ids=("system",),
-        snapshot_text=f"{count} in {window}",
+        snapshot_text=text,
         coop_report_id=None,
-        note=f"{behavior} {count} in {window}",
+        note=note,
+        behavior=behavior,
     )
-    report_id = submit_report(job, client=coop)
-    saved = replace(job, coop_report_id=report_id)
-    store.save(saved)
-    return RuleFire(job=saved, captures=(recorded,))
+    store.save(job)
+    store.save_decision(
+        Decision(
+            actor="system",
+            subject=user_id,
+            surface="person",
+            layer="our_rule",
+            action="allow",
+            rule_id=behavior,
+            result=None,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    if coop is not None:
+        report_id = submit_report(job, client=coop)
+        job = replace(job, coop_report_id=report_id)
+        store.save(job)
+    return RuleFire(job=job, captures=(recorded,))
+
+
+def _find_open_rule(store, user_id: str, behavior: str) -> Job | None:
+    jobs = getattr(store, "jobs", None)
+    if jobs is None:
+        found = store.find_open("person", user_id)
+        if found is not None and found.behavior == behavior:
+            return found
+        return None
+    for job in jobs:
+        if (
+            job.status == "open"
+            and job.surface == "person"
+            and job.subject_id == user_id
+            and job.behavior == behavior
+        ):
+            return job
+    return None
 
 
 def cap_for(behavior: str, *, trusted: bool = False) -> int:

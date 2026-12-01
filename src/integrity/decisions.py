@@ -76,12 +76,12 @@ def apply_decision(
     result = actions.apply(call)
     if not result.ok:
         return job
-    # Suspend leaves the reported subject up, so the job is kept.
-    status: Status = "kept" if choice == "suspend" else "removed"
+    # suspend_user does not delete the reported message. The status is still
+    # removed, so a later reader can tell the job from an allow.
     return _record(
         store,
         job,
-        status,
+        "removed",
         call.subject_id,
         choice,
         actor,

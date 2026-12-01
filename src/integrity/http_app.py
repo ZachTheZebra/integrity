@@ -2,6 +2,7 @@ import base64
 import hmac
 import json
 import os
+import urllib.error
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -22,6 +23,8 @@ from integrity.velocity import (
     MemoryVelocity,
     VelocityEvent,
     accept_event,
+    count_in_window,
+    open_job_for_rule,
     record_distinct,
 )
 
@@ -39,7 +42,7 @@ def create_app(deps):
         elif path == "/reports":
             status, payload = _handle_report(deps, log, environ)
         elif path == "/events":
-            status, payload = _handle_event(environ, log)
+            status, payload = _handle_event(deps, environ, log)
         elif path == "/coop/actions":
             status, payload = _handle_coop(deps, environ)
         else:
@@ -63,7 +66,12 @@ def _handle_report(deps, log, environ):
         return _error("400 Bad Request", "colon_in_entity_id")
     except ValueError:
         return _error("400 Bad Request", "invalid_report")
-    job = _publish_report(deps, log, request, prior, job)
+    try:
+        job = _publish_report(deps, log, request, prior, job)
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        # The job stays open with no Coop id. The next report of this subject
+        # retries this one POST. 200 waits until that id is stored.
+        return _error("502 Bad Gateway", "coop_unavailable")
     return "200 OK", {"job_id": job.id, "reporter_count": len(job.reporter_ids)}
 
 
@@ -76,9 +84,8 @@ def _publish_report(deps, log, request, prior, job):
     if added:
         target = request.author_id if request.author_id is not None else request.subject_id
         record_distinct(log, request.reporter_id, target, datetime.now(timezone.utc))
-    opened = prior is None or prior.id != job.id
     coop = getattr(deps, "coop", None)
-    if opened and coop is not None and job.coop_report_id is None:
+    if coop is not None and job.coop_report_id is None:
         report_id = submit_report(job, client=coop)
         job = replace(job, coop_report_id=report_id)
         deps.store.save(job)
@@ -91,7 +98,7 @@ def _reject_flag_colon(request: ReportRequest) -> None:
         raise ColonInEntityId(request.reporter_id if ":" in request.reporter_id else target)
 
 
-def _handle_event(environ, log):
+def _handle_event(deps, environ, log):
     if not _bearer_ok(environ):
         return _error("401 Unauthorized", "unauthorized")
     try:
@@ -105,12 +112,28 @@ def _handle_event(environ, log):
         if not isinstance(value, str) or value == "":
             return _error("400 Bad Request", "invalid_event")
     try:
-        accepted = accept_event(log, _event_from_payload(payload))
+        event = _event_from_payload(payload)
+        accepted = accept_event(log, event)
     except ColonInEntityId:
         return _error("400 Bad Request", "colon_in_entity_id")
     except ValueError:
         return _error("400 Bad Request", "invalid_event")
-    return "200 OK", {"accepted": accepted}
+    try:
+        fired = open_job_for_rule(
+            getattr(deps, "actions", None),
+            behavior=event.behavior,
+            count=count_in_window(log, event),
+            store=deps.store,
+            coop=getattr(deps, "coop", None),
+            user_id=event.user_id,
+            trusted=event.trusted,
+        )
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return _error("502 Bad Gateway", "coop_unavailable")
+    body = {"accepted": accepted}
+    if fired.job is not None:
+        body["job_id"] = fired.job.id
+    return "200 OK", body
 
 
 def _event_from_payload(payload: dict) -> VelocityEvent:
@@ -129,7 +152,17 @@ def _event_from_payload(payload: dict) -> VelocityEvent:
         api_client_id=_optional_event_str(payload, "api_client_id"),
         traffic_source=source,
         distinct_target=_optional_event_str(payload, "distinct_target"),
+        trusted=_trusted(payload),
     )
+
+
+def _trusted(payload: dict) -> bool:
+    if "trusted" not in payload or payload["trusted"] is None:
+        return False
+    value = payload["trusted"]
+    if not isinstance(value, bool):
+        raise ValueError("trusted")
+    return value
 
 
 def _event_time(value) -> datetime:

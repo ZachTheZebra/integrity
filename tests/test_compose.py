@@ -9,3 +9,13 @@ def test_compose_sets_retention_and_skips_the_coordinator():
     assert "etcd" not in text.lower()
     assert "osprey" in text.lower()
     assert "coop" in text.lower()
+
+
+def test_velocity_plugin_is_a_pinned_commit():
+    text = pathlib.Path("compose.yaml").read_text()
+    readme = pathlib.Path("README.md").read_text()
+    sha = "5c2159bcf47afc018c0f526d0a9fceaf627ae2e0"
+    assert sha in text
+    assert sha in readme
+    assert "git clone" not in text
+    assert "velocity.sml" not in text

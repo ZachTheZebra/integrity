@@ -65,10 +65,10 @@ services:
         set -eu
         # The image PYTHONPATH points at /osprey. The sources the worker
         # imports live under the src trees, and uv run would drop this plugin.
+        # Install the pinned commit. Do not clone floating main.
         export PYTHONPATH=/osprey/osprey_worker/src:/osprey/osprey_rpc/src
-        rm -rf /tmp/osprey-velocity-counter
-        git clone --depth 1 https://github.com/ZachTheZebra/osprey-velocity-counter.git /tmp/osprey-velocity-counter
-        uv pip install --python /osprey/.venv/bin/python /tmp/osprey-velocity-counter
+        uv pip install --python /osprey/.venv/bin/python \
+          "git+https://github.com/ZachTheZebra/osprey-velocity-counter.git@5c2159bcf47afc018c0f526d0a9fceaf627ae2e0"
         exec /osprey/.venv/bin/python /osprey/osprey_worker/src/osprey/worker/cli/sinks.py run-rules-sink
     environment:
       - VELOCITY_HOLD_GRACE=7d
@@ -237,6 +237,7 @@ services:
         FROM python:3.11-slim
         WORKDIR /app
         COPY src /app/src
+        COPY rules /app/rules
         RUN pip install --no-cache-dir cryptography
         ENV PYTHONPATH=/app/src
         EXPOSE 8000
@@ -254,6 +255,9 @@ services:
       COOP_ACTION_REMOVE: ${COOP_ACTION_REMOVE}
       COOP_ACTION_SUSPEND: ${COOP_ACTION_SUSPEND}
       COOP_ACTION_SUSPEND_REMOVE: ${COOP_ACTION_SUSPEND_REMOVE}
+      COOP_ITEM_TYPE_MESSAGE: ${COOP_ITEM_TYPE_MESSAGE:-}
+      COOP_ITEM_TYPE_PERSON: ${COOP_ITEM_TYPE_PERSON:-}
+      COOP_ITEM_TYPE_CLUB: ${COOP_ITEM_TYPE_CLUB:-}
       COOP_WEBHOOK_PUBLIC_KEY: ${COOP_WEBHOOK_PUBLIC_KEY}
       STREAM_API_KEY: ${STREAM_API_KEY}
       STREAM_API_SECRET: ${STREAM_API_SECRET}

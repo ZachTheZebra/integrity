@@ -27,6 +27,7 @@ class Job:
     snapshot_text: str
     coop_report_id: str | None
     note: str | None = None
+    behavior: str | None = None
 
 
 class MissingMessage(Exception):
