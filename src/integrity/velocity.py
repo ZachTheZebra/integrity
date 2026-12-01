@@ -99,6 +99,8 @@ def open_job_for_rule(
     *,
     behavior: str,
     count: int,
+    store,
+    coop=None,
     user_id: str = "user-1",
     trusted: bool = False,
 ) -> RuleFire:
@@ -120,8 +122,10 @@ def open_job_for_rule(
         coop_report_id=None,
         note=f"{behavior} {count} in {window}",
     )
-    report_id = submit_report(job, client=_RuleCoop())
-    return RuleFire(job=replace(job, coop_report_id=report_id), captures=(recorded,))
+    report_id = submit_report(job, client=coop)
+    saved = replace(job, coop_report_id=report_id)
+    store.save(saved)
+    return RuleFire(job=saved, captures=(recorded,))
 
 
 def cap_for(behavior: str, *, trusted: bool = False) -> int:
@@ -132,13 +136,6 @@ def cap_for(behavior: str, *, trusted: bool = False) -> int:
 
 def caps_path() -> Path:
     return Path(__file__).resolve().parents[2] / "rules" / "caps.toml"
-
-
-class _RuleCoop:
-    def post(self, path: str, json: dict, headers: dict[str, str]) -> dict:
-        if path != "/api/v1/report" or "X-API-KEY" not in headers:
-            raise ValueError("coop report")
-        return {"reportId": f"velocity-{json['reportedItem']['id']}"}
 
 
 def _key(entity_type: str, entity_id: str, behavior: str) -> str:

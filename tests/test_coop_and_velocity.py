@@ -267,18 +267,35 @@ def test_rules_file_uses_the_spec_caps():
 
 def test_a_firing_rule_does_not_call_the_action_service():
     actions = FakeActions()
-    quiet = open_job_for_rule(actions, behavior="message_sent", count=19)
+    coop = FakeCoop()
+    store = MemoryStore()
+    os.environ["COOP_API_KEY"] = "test-key"
+    quiet = open_job_for_rule(
+        actions, behavior="message_sent", count=19, store=store, coop=coop
+    )
     assert quiet.job is None
     assert quiet.captures == ()
     assert actions.calls == []
-    opened = open_job_for_rule(actions, behavior="message_sent", count=20)
+    assert coop.posts == []
+    assert store.jobs == []
+    opened = open_job_for_rule(
+        actions, behavior="message_sent", count=20, store=store, coop=coop
+    )
     assert actions.calls == []
     assert opened.job is not None
     assert opened.job.status == "open"
-    assert opened.job.coop_report_id
+    assert opened.job.coop_report_id == "coop-1"
     assert opened.captures[0].behavior == "message_sent"
-    flagged = open_job_for_rule(actions, behavior="person_flagged", count=10)
+    assert len(coop.posts) == 1
+    assert coop.posts[0]["path"] == "/api/v1/report"
+    assert coop.posts[0]["headers"]["X-API-KEY"] == "test-key"
+    assert coop.posts[0]["json"]["reportedItem"]["data"]["text"] == opened.job.snapshot_text
+    assert store.jobs == [opened.job]
+    flagged = open_job_for_rule(
+        actions, behavior="person_flagged", count=10, store=store, coop=coop
+    )
     assert flagged.job is not None
+    assert flagged.job.coop_report_id == "coop-1"
     assert actions.calls == []
 
 
