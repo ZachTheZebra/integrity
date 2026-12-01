@@ -559,7 +559,7 @@ def test_failed_remove_leaves_the_job_open():
     )
     filed = client.post("/reports", json=message_body("m1"), headers=auth("secret"))
     response = post_coop(client, coop_body("remove"))
-    assert response.status_code == 200
+    assert response.status_code == 502
     assert response.json()["status"] == "open"
     assert response.json()["job_id"] == filed.json()["job_id"]
     assert len(client.actions.calls) == 1

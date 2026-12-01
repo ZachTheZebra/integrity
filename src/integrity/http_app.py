@@ -107,6 +107,9 @@ def _handle_coop(deps, environ):
         )
     except ValueError:
         return _error("400 Bad Request", "invalid_decision")
+    # A failed action leaves the job open. 502 makes Coop retry the delivery.
+    if done.status == "open":
+        return "502 Bad Gateway", {"job_id": done.id, "status": done.status}
     return "200 OK", {"job_id": done.id, "status": done.status}
 
 
