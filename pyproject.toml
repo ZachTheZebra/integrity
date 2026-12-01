@@ -1,0 +1,8 @@
+[project]
+name = "integrity"
+version = "0.0.0"
+requires-python = ">=3.11"
+description = "Shareable integrity report filing."
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
