@@ -1,0 +1,268 @@
+# Osprey is included from its published compose, not copied. That file names a
+# Druid node this file is not allowed to spell, and it is what starts Kafka,
+# the UI, the labels database, RustFS, the snowflake-id worker, Druid, and
+# Zookeeper. The optional overlay next to that file is not included.
+# Coop is restated from
+# https://github.com/roostorg/coop/blob/main/docker-compose.images.yaml
+# with the database service named coop-postgres. Including that file as well
+# would leave a single service named postgres, and the two databases would
+# collapse into one.
+
+name: integrity
+
+include:
+  - https://github.com/roostorg/osprey.git#main:docker-compose.yaml
+
+x-coop-environment: &coop-environment
+  DATABASE_HOST: coop-postgres
+  DATABASE_READ_ONLY_HOST: coop-postgres
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: postgres
+  DATABASE_USER: postgres
+  DATABASE_PASSWORD: postgres123
+  API_SERVER_DATABASE_HOST: coop-postgres
+  API_SERVER_DATABASE_READ_ONLY_HOST: coop-postgres
+  API_SERVER_DATABASE_PORT: "5432"
+  API_SERVER_DATABASE_NAME: postgres
+  API_SERVER_DATABASE_USER: postgres
+  API_SERVER_DATABASE_PASSWORD: postgres123
+  SESSION_SECRET: ${COOP_SESSION_SECRET:-some_long_secret_string}
+  CLICKHOUSE_PROTOCOL: http
+  CLICKHOUSE_HOST: clickhouse
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_USERNAME: default
+  CLICKHOUSE_PASSWORD: clickhouse
+  CLICKHOUSE_DATABASE: analytics
+  CLICKHOUSE_MIGRATIONS_TABLE: MIGRATIONS_METADATA
+  SCYLLA_USERNAME: cassandra
+  SCYLLA_PASSWORD: cassandra
+  SCYLLA_HOSTS: scylla
+  SCYLLA_LOCAL_DATACENTER: datacenter1
+  SCYLLA_KEYSPACE: item_investigation_service
+  SCYLLA_REPLICATION_CLASS: SimpleStrategy
+  SCYLLA_REPLICATION_FACTOR: "1"
+  SCYLLA_COMPACTION_STRATEGY: SizeTieredCompactionStrategy
+  SCYLLA_HAS_ENTERPRISE_FEATURES: "false"
+  GRAPHQL_MAX_DEPTH: "10"
+  EXPOSE_SENSITIVE_IMPLEMENTATION_DETAILS_IN_ERRORS: "false"
+  ALLOW_USER_INPUT_LOCALHOST_URIS: "false"
+  DATABASE_PRINT_LOGS: "false"
+  REDIS_USE_CLUSTER: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  OTEL_SERVICE_NAME: coop
+  ITEM_QUEUE_TRAFFIC_PERCENTAGE: "0"
+  UI_URL: http://localhost:3000
+
+services:
+  # Replaces the included worker. Build, rules path, and the other published
+  # settings stay. uv run would drop an extra package, so the plugin is
+  # installed and the venv interpreter runs the same sink command.
+  osprey-worker:
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -eu
+        # The image PYTHONPATH points at /osprey. The sources the worker
+        # imports live under the src trees, and uv run would drop this plugin.
+        export PYTHONPATH=/osprey/osprey_worker/src:/osprey/osprey_rpc/src
+        rm -rf /tmp/osprey-velocity-counter
+        git clone --depth 1 https://github.com/ZachTheZebra/osprey-velocity-counter.git /tmp/osprey-velocity-counter
+        uv pip install --python /osprey/.venv/bin/python /tmp/osprey-velocity-counter
+        exec /osprey/.venv/bin/python /osprey/osprey_worker/src/osprey/worker/cli/sinks.py run-rules-sink
+    environment:
+      - VELOCITY_HOLD_GRACE=7d
+      - VELOCITY_SNAPSHOT_RETENTION=7d
+      - VELOCITY_RETENTION=86400
+      - VELOCITY_COUNTERS=user_id:user:message_sent:1
+      - REDIS_URL=redis://velocity-redis:6379/0
+    depends_on:
+      velocity-redis:
+        condition: service_healthy
+      velocity-postgres:
+        condition: service_healthy
+
+  velocity-redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  velocity-postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: velocity
+      POSTGRES_PASSWORD: ${VELOCITY_DB_PASSWORD:-velocity}
+      POSTGRES_DB: velocity
+    volumes:
+      - velocity_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      start_period: 30s
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  coop-postgres:
+    image: postgres:15.18
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "postgres"]
+      interval: 2s
+      start_period: 60s
+    environment:
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+
+  redis:
+    image: redis:8.6.1-trixie
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+
+  scylla:
+    image: scylladb/scylla:5.2
+    command: --smp 1 --memory 4G --overprovisioned 1 --developer-mode 1
+    volumes:
+      - scylla_data:/var/lib/scylla
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "cqlsh \"$$(hostname -i | cut -d' ' -f1)\" -e \"SELECT release_version FROM system.local\" || exit 1",
+        ]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 35s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: clickhouse
+    healthcheck:
+      test:
+        ["CMD-SHELL", "clickhouse-client --host localhost --query \"SELECT 1\""]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 60s
+
+  migrations:
+    image: ghcr.io/roostorg/coop-migrations:latest
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        for db in api-server-pg scylla clickhouse; do
+          node build/index.js create --db "$$db" --env staging
+          node build/index.js apply --db "$$db" --env staging
+        done
+    environment:
+      <<: *coop-environment
+    depends_on:
+      coop-postgres:
+        condition: service_healthy
+      scylla:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  seed:
+    image: ghcr.io/roostorg/coop-server:latest
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        PASSWORD=$$(node -e "process.stdout.write(require('crypto').randomBytes(18).toString('base64url'))")
+        OUTPUT=$$(node bin/create-org-and-user.js \
+          --name "Coop" \
+          --email "admin@coop.local" \
+          --website "https://coop.local" \
+          --firstName "Admin" \
+          --lastName "User" \
+          --password "$$PASSWORD" 2>&1) \
+        && echo "$$OUTPUT" \
+        && echo "" \
+        && echo "============================================" \
+        && echo "  Login:    admin@coop.local" \
+        && echo "  Password: $$PASSWORD" \
+        && echo "============================================" \
+        || { echo "$$OUTPUT"; echo "$$OUTPUT" | grep -q "duplicate key" && echo "Seed user already exists — skipping." || exit 1; }
+    environment:
+      <<: *coop-environment
+      NODE_ENV: development
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  server:
+    image: ghcr.io/roostorg/coop-server:latest
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *coop-environment
+      NODE_ENV: development
+      PORT: "8080"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  client:
+    image: ghcr.io/roostorg/coop-client:latest
+    ports:
+      - "3000:80"
+
+  bridge:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        WORKDIR /app
+        COPY src /app/src
+        RUN pip install --no-cache-dir cryptography
+        ENV PYTHONPATH=/app/src
+        EXPOSE 8000
+        CMD ["python", "-m", "integrity"]
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      COOP_BASE_URL: http://server:8080
+      INTEGRITY_REPORT_TOKEN: ${INTEGRITY_REPORT_TOKEN}
+      ACTION_SERVICE_URL: ${ACTION_SERVICE_URL}
+      ACTION_SERVICE_TOKEN: ${ACTION_SERVICE_TOKEN}
+      COOP_API_KEY: ${COOP_API_KEY}
+      COOP_ACTION_ALLOW: ${COOP_ACTION_ALLOW}
+      COOP_ACTION_REMOVE: ${COOP_ACTION_REMOVE}
+      COOP_ACTION_SUSPEND: ${COOP_ACTION_SUSPEND}
+      COOP_ACTION_SUSPEND_REMOVE: ${COOP_ACTION_SUSPEND_REMOVE}
+      COOP_WEBHOOK_PUBLIC_KEY: ${COOP_WEBHOOK_PUBLIC_KEY}
+      STREAM_API_KEY: ${STREAM_API_KEY}
+      STREAM_API_SECRET: ${STREAM_API_SECRET}
+    depends_on:
+      server:
+        condition: service_started
+
+volumes:
+  velocity_pg_data:
+  pg_data:
+  scylla_data:
+  clickhouse_data:
