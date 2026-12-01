@@ -1,0 +1,13 @@
+[untrusted]
+message_sent_10m = 20
+club_created_1d = 3
+invite_created_1d = 10
+link_created_1d = 3
+person_flagged_1d = 10
+
+[trusted]
+message_sent_10m = 100
+club_created_1d = 3
+invite_created_1d = 10
+link_created_1d = 3
+person_flagged_1d = 10

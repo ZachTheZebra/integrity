@@ -26,6 +26,7 @@ class Job:
     reporter_ids: tuple[str, ...]
     snapshot_text: str
     coop_report_id: str | None
+    note: str | None = None
 
 
 class MissingMessage(Exception):
@@ -75,6 +76,7 @@ def file_report(store: JobStore, stream: StreamReader, request: ReportRequest) -
         reporter_ids=(request.reporter_id,),
         snapshot_text=snapshot,
         coop_report_id=None,
+        note=request.note,
     )
     store.save(job)
     return job

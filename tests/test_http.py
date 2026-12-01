@@ -337,7 +337,7 @@ def test_event_is_accepted_without_filing_or_calling():
     second = client.post("/events", json=body, headers=auth("secret"))
     assert first.status_code == second.status_code == 200
     assert first.json() == {"accepted": True}
-    assert second.json() == {"accepted": True}
+    assert second.json() == {"accepted": False}
     assert client.store.jobs == []
     assert client.actions.calls == []
     assert client.store.decisions == []

@@ -2,12 +2,15 @@ import base64
 import hmac
 import json
 import os
+from dataclasses import replace
+from datetime import datetime, timezone
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
+from integrity.coop_client import submit_report
 from integrity.decisions import apply_decision
 from integrity.reports import (
     ColonInEntityId,
@@ -15,18 +18,28 @@ from integrity.reports import (
     ReportRequest,
     file_report,
 )
+from integrity.velocity import (
+    MemoryVelocity,
+    VelocityEvent,
+    accept_event,
+    record_distinct,
+)
 
 
 def create_app(deps):
+    log = getattr(deps, "velocity", None)
+    if log is None:
+        log = MemoryVelocity()
+
     def app(environ, start_response):
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
         if method != "POST":
             status, payload = _error("405 Method Not Allowed", "method_not_allowed")
         elif path == "/reports":
-            status, payload = _handle_report(deps, environ)
+            status, payload = _handle_report(deps, log, environ)
         elif path == "/events":
-            status, payload = _handle_event(environ)
+            status, payload = _handle_event(environ, log)
         elif path == "/coop/actions":
             status, payload = _handle_coop(deps, environ)
         else:
@@ -36,11 +49,13 @@ def create_app(deps):
     return app
 
 
-def _handle_report(deps, environ):
+def _handle_report(deps, log, environ):
     if not _bearer_ok(environ):
         return _error("401 Unauthorized", "unauthorized")
     try:
         request = _report_from_body(_raw_body(environ))
+        _reject_flag_colon(request)
+        prior = deps.store.find_open(request.surface, request.subject_id)
         job = file_report(deps.store, deps.stream, request)
     except MissingMessage:
         return _error("404 Not Found", "missing_message")
@@ -48,10 +63,35 @@ def _handle_report(deps, environ):
         return _error("400 Bad Request", "colon_in_entity_id")
     except ValueError:
         return _error("400 Bad Request", "invalid_report")
+    job = _publish_report(deps, log, request, prior, job)
     return "200 OK", {"job_id": job.id, "reporter_count": len(job.reporter_ids)}
 
 
-def _handle_event(environ):
+def _publish_report(deps, log, request, prior, job):
+    added = (
+        prior is None
+        or prior.id != job.id
+        or request.reporter_id not in prior.reporter_ids
+    )
+    if added:
+        target = request.author_id if request.author_id is not None else request.subject_id
+        record_distinct(log, request.reporter_id, target, datetime.now(timezone.utc))
+    opened = prior is None or prior.id != job.id
+    coop = getattr(deps, "coop", None)
+    if opened and coop is not None and job.coop_report_id is None:
+        report_id = submit_report(job, client=coop)
+        job = replace(job, coop_report_id=report_id)
+        deps.store.save(job)
+    return job
+
+
+def _reject_flag_colon(request: ReportRequest) -> None:
+    target = request.author_id if request.author_id is not None else request.subject_id
+    if ":" in request.reporter_id or ":" in target:
+        raise ColonInEntityId(request.reporter_id if ":" in request.reporter_id else target)
+
+
+def _handle_event(environ, log):
     if not _bearer_ok(environ):
         return _error("401 Unauthorized", "unauthorized")
     try:
@@ -64,7 +104,52 @@ def _handle_event(environ):
         value = payload.get(field)
         if not isinstance(value, str) or value == "":
             return _error("400 Bad Request", "invalid_event")
-    return "200 OK", {"accepted": True}
+    try:
+        accepted = accept_event(log, _event_from_payload(payload))
+    except ColonInEntityId:
+        return _error("400 Bad Request", "colon_in_entity_id")
+    except ValueError:
+        return _error("400 Bad Request", "invalid_event")
+    return "200 OK", {"accepted": accepted}
+
+
+def _event_from_payload(payload: dict) -> VelocityEvent:
+    source = payload.get("traffic_source", "human")
+    if not isinstance(source, str):
+        raise ValueError("traffic_source")
+    source = source.lower()
+    if source not in ("human", "api"):
+        raise ValueError("traffic_source")
+    return VelocityEvent(
+        event_id=payload["event_id"],
+        timestamp=_event_time(payload.get("timestamp")),
+        user_id=payload["user_id"],
+        behavior=payload["behavior"],
+        ip=_optional_event_str(payload, "ip"),
+        api_client_id=_optional_event_str(payload, "api_client_id"),
+        traffic_source=source,
+        distinct_target=_optional_event_str(payload, "distinct_target"),
+    )
+
+
+def _event_time(value) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    if not isinstance(value, str) or value == "":
+        raise ValueError("timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _optional_event_str(payload: dict, key: str) -> str | None:
+    if key not in payload or payload[key] is None:
+        return None
+    value = payload[key]
+    if not isinstance(value, str):
+        raise ValueError(key)
+    return value
 
 
 def _handle_coop(deps, environ):
